@@ -1,0 +1,23 @@
+{
+  "ModName": "Remote Fast Travel",
+  "PackageName": "RemoteFastTravel",
+  "Thumbnail": "thumbnail.png",
+  "Version": "0.1.0",
+  "DebugMode": true,
+  "MinRevision": null,
+  "Author": "YOUR_STEAM_NAME",
+  "Dependencies": [],
+  "Tags": [
+    "UE4SS",
+    "Gameplay",
+    "Utilities"
+  ],
+  "InstallRule": [
+    {
+      "Type": "Lua",
+      "Targets": [
+        "./Scripts"
+      ]
+    }
+  ]
+}
