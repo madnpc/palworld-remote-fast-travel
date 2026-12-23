@@ -1,9 +1,19 @@
+local VERSION = "1.2.0"
 local WORLD_MAP_CLASS = "PalHUDDispatchParameter_WorldMap"
 local SHOW_COMMON_UI = "/Script/Pal.PalHUDService:ShowCommonUI"
 local PAL_UTILITY_CDO = "/Script/Pal.Default__PalUtility"
 
 local function log(message)
     print("[RemoteFastTravel] " .. message .. "\n")
+end
+
+-- Log each problem once per session so a game update is diagnosable without spamming every map open.
+local warned = {}
+local function warnOnce(key, message)
+    if not warned[key] then
+        warned[key] = true
+        log("Warning (v" .. VERSION .. "): " .. message)
+    end
 end
 
 local function isObject(value)
@@ -27,10 +37,20 @@ local function unwrapValid(value)
     end) or nil
 end
 
+local function readStateFlag(playerState, name)
+    local ok, value = pcall(function() return playerState[name](playerState) end)
+    if not ok or type(value) ~= "boolean" then
+        warnOnce(name, name .. " check unavailable; native restriction may not apply: " .. tostring(value))
+        return false
+    end
+    return value
+end
+
 local function isBlockedByNativeState(context, param)
     local palUtility = type(StaticFindObject) == "function"
         and pcallValid(function() return StaticFindObject(PAL_UTILITY_CDO) end)
     if not palUtility then
+        warnOnce("PalUtility", "PalUtility unavailable; dungeon and matchmaking checks skipped")
         return false
     end
     local ps = pcallValid(function() return palUtility:GetLocalPlayerState(param) end)
@@ -39,14 +59,10 @@ local function isBlockedByNativeState(context, param)
         ps = hudService and pcallValid(function() return palUtility:GetLocalPlayerState(hudService) end)
     end
     if not ps then
+        warnOnce("PlayerState", "local player state unavailable; dungeon and matchmaking checks skipped")
         return false
     end
-    local okStage, inStage = pcall(function() return ps:IsInStage() == true end)
-    if okStage and inStage then
-        return true
-    end
-    local okMatch, inMatch = pcall(function() return ps:IsInPlayerMatching() == true end)
-    return okMatch and inMatch
+    return readStateFlag(ps, "IsInStage") or readStateFlag(ps, "IsInPlayerMatching")
 end
 
 local state = _G.__RemoteFastTravelHookState
@@ -61,13 +77,27 @@ local function onShowCommonUI(context, _, parameter)
     if not param then
         return
     end
-    pcall(function()
+    local ok, err = pcall(function()
         local fullName = param:GetFullName()
-        if type(fullName) == "string" and string.match(fullName, "^%s*(%S+)") == WORLD_MAP_CLASS
-            and param.ForRespawn == false and not isBlockedByNativeState(context, param) then
-            param.CanFastTravel = true
+        if type(fullName) ~= "string" or string.match(fullName, "^%s*(%S+)") ~= WORLD_MAP_CLASS then
+            return
+        end
+        local forRespawn = param.ForRespawn
+        if type(forRespawn) ~= "boolean" then
+            warnOnce("ForRespawn", "ForRespawn is not readable; remote fast travel not enabled")
+            return
+        end
+        if forRespawn or isBlockedByNativeState(context, param) then
+            return
+        end
+        param.CanFastTravel = true
+        if param.CanFastTravel ~= true then
+            warnOnce("CanFastTravel", "CanFastTravel did not take effect; remote fast travel may not work")
         end
     end)
+    if not ok then
+        warnOnce("ShowCommonUI", "world map check failed: " .. tostring(err))
+    end
 end
 
 local function registerOnce(label, flag, fn, ...)
@@ -109,6 +139,6 @@ if not (state.postHookRegistered and state.preHookRegistered) then
     end
 end
 
-log(uiAdded and "Loaded"
+log(uiAdded and "Loaded v" .. VERSION
     or mapAdded and "LoadMap hooks registered"
     or "Hooks already registered; skipping duplicate registration")
