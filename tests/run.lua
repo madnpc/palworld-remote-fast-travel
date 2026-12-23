@@ -1043,6 +1043,69 @@ end, {
     end,
 })
 
+-- Scenario 13: Each kind of failure is logged once, while healthy opens and respawn maps stay silent.
+reset_runtime_state()
+local original_print = print
+local log_lines = {}
+print = function(message)
+    log_lines[#log_lines + 1] = tostring(message)
+end
+local function count_logs(text)
+    local count = 0
+    for _, line in ipairs(log_lines) do
+        if line:find(text, 1, true) then
+            count = count + 1
+        end
+    end
+    return count
+end
+local function open_map_twice(make_map)
+    for _ = 1, 2 do
+        gate_show_hook(nil, nil, wrap_param(make_map()))
+    end
+end
+
+local healthy_utility = make_pal_utility(make_player_state())
+local current_utility = healthy_utility
+install_static_find_object(function() return current_utility end)
+dofile(main_script)
+local script_version = assert(original_io_open(main_script, "rb")):read("*a"):match('VERSION = "([^"]+)"')
+assert_equal(count_logs("[RemoteFastTravel] Loaded v" .. script_version), 1, "startup log includes the version")
+
+open_map_twice(make_world_map_parameter)
+open_map_twice(function() return make_world_map_parameter({ ForRespawn = true }) end)
+assert_equal(count_logs("Warning"), 0, "healthy opens and respawn maps never warn")
+
+open_map_twice(function() return make_world_map_parameter({ ForRespawn = 0 }) end)
+assert_equal(count_logs("ForRespawn is not readable"), 1, "unreadable ForRespawn warns once")
+
+open_map_twice(function() return throwing_write end)
+assert_equal(count_logs("world map check failed"), 1, "throwing map check warns once")
+
+open_map_twice(function()
+    return setmetatable({
+        ForRespawn = false,
+        IsValid = function() return true end,
+        GetFullName = function() return "PalHUDDispatchParameter_WorldMap /Engine/Transient.IgnoredWrite" end,
+    }, { __newindex = function() end })
+end)
+assert_equal(count_logs("CanFastTravel did not take effect"), 1, "ignored write warns once")
+
+current_utility = nil
+open_map_twice(make_world_map_parameter)
+assert_equal(count_logs("PalUtility unavailable"), 1, "missing PalUtility warns once")
+
+current_utility = make_pal_utility(nil)
+open_map_twice(make_world_map_parameter)
+assert_equal(count_logs("local player state unavailable"), 1, "missing player state warns once")
+
+current_utility = make_pal_utility({ IsValid = function() return true end })
+open_map_twice(make_world_map_parameter)
+assert_equal(count_logs("IsInStage check unavailable"), 1, "missing IsInStage warns once")
+assert_equal(count_logs("IsInPlayerMatching check unavailable"), 1, "missing IsInPlayerMatching warns once")
+assert_equal(count_logs("Warning"), 7, "every problem is reported exactly once")
+print = original_print
+
 -- End-of-suite cumulative assertions proving zero config/FindAllOf and strict StaticFindObject scope.
 assert_equal(config_open_calls, 0, "entire suite never reads config.json")
 assert_equal(find_all_of_calls, 0, "entire suite never calls FindAllOf")
